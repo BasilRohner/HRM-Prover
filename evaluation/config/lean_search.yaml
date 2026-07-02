@@ -1,0 +1,19 @@
+# Step-level proof-search knobs for evaluation/search/run_search.py.
+# Matches the feasibility-study defaults (user plan): depth<=10, top-8 expansion,
+# 32-64 MCTS sims, UCT c=1.2. Value = policy logprob + terminal checker reward
+# (no live-Lean rollouts, no learned critic). Budget is matched across methods.
+
+methods: [greedy, beam, best_first, mcts]
+
+k: 8                    # top-k tactic expansion
+beam_size: 8
+max_depth: 10
+num_sims: 48            # MCTS simulations (32-64)
+c_uct: 1.2
+max_model_calls: 64    # matched model-call budget across all methods
+temperature: 1.0       # sampling temp for k>1 proposals (greedy uses 0)
+max_new_tokens: 32     # tactics are short
+
+# holdout + checker (override on CLI)
+# holdout: /minif2f/test.jsonl
+# lean_version: v4.9.0     # MUST match the miniF2F repo toolchain

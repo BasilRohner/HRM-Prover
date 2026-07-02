@@ -4,7 +4,20 @@ import torch
 from torch import Tensor
 import numpy as np
 
-from flash_attn_interface import _flash_attn_backward, maybe_contiguous
+try:
+    from flash_attn_interface import _flash_attn_backward, maybe_contiguous
+    _HAS_FA3 = True
+except ImportError:
+    # FlashAttention-3 is Hopper-only. On Ampere/CPU we fall back to the SDPA
+    # backend (models/attention_backends.py); the FA3-only ops below are never
+    # called in that case. Provide a local `maybe_contiguous` so this module —
+    # whose `compute_aux_seq_tensors_scalars` is used by dataset_new.py — still
+    # imports, and leave the backward op unavailable.
+    _HAS_FA3 = False
+    _flash_attn_backward = None
+
+    def maybe_contiguous(x):
+        return x.contiguous() if x is not None and x.stride(-1) != 1 else x
 
 
 def compute_aux_seq_tensors_scalars(prefix_lens: np.ndarray, causal_lens: np.ndarray, batch_max_tokens: int):

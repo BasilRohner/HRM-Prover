@@ -15,6 +15,90 @@ HRM-Text is a 1B text generation model based on the HRM architecture, strengthen
 
 ![](./assets/benchmark_scatter.png)
 
+---
+
+## Lean 4 Tactic-Policy Feasibility Study (this fork)
+
+This fork adds a self-contained harness to test whether HRM-Text can be trained
+**from scratch** on Lean 4 proof data (~24h on one A100-80GB) into a next-tactic
+policy that benefits from search (greedy / beam / best-first / MCTS). The full
+runbook, gates, and report template are in **[`LEAN_FEASIBILITY.md`](LEAN_FEASIBILITY.md)**.
+
+Key point: the stock attention path needs **FlashAttention-3 (Hopper-only)**, so
+this fork adds a portable **SDPA backend** selected by `HRM_ATTN=sdpa`, which runs
+on A100/Ampere and on CPU (for smoke tests). The HRM architecture and `pretrain.py`
+are unchanged.
+
+**Dependencies:** managed by **`uv`** ([`pyproject.toml`](pyproject.toml)); no Docker
+(it isn't available on the cluster). torch comes from a mutually-exclusive extra —
+`gpu` (CUDA PyPI wheel, A100 nodes) or `cpu` (small CPU wheel, local box). The
+Hopper-only `flash_attn_3` and `vllm` are excluded (we use `HRM_ATTN=sdpa`). Copy
+[`.example.env`](.example.env) to `.env` and fill in W&B / HF tokens and cluster paths.
+
+### 0. Environment (uv)
+
+```bash
+cp .example.env .env                 # edit: WANDB_API_KEY, HF_TOKEN, net_scratch paths, LEAN_VERSION
+
+# Cluster (ETH ITET / DISCO): one-time setup — uv env + elan + Lean + Mathlib + REPL
+bash scripts/setup_cluster.sh        # uv sync --extra gpu --extra lean
+echo 'PATH=$HOME/.elan/bin:$PATH' >> .env
+
+# Local box (CPU smoke). On NixOS, source the lib shim first:
+source scripts/nixos_local_env.sh    # LD_LIBRARY_PATH + openssl (NixOS only) + HRM_ATTN=sdpa
+uv sync --extra cpu --extra dev
+```
+Run anything with `uv run <cmd>` (it activates the env). `set -a; source .env; set +a`
+exports `HRM_ATTN=sdpa` and the cluster paths for interactive shells.
+
+### 1. Local CPU smoke (run before booking GPU time — Gates G1/G2)
+
+```bash
+source scripts/nixos_local_env.sh                       # NixOS lib shim + HRM_ATTN=sdpa
+uv run --extra cpu bash scripts/run_cpu_smoke.sh        # SDPA parity, HRM overfit, masking,
+                                                        # multipack, 4 search methods, data pipeline
+```
+
+### 2. Data (cluster login node)
+
+```bash
+uv run python scripts/build_lean_jsonl.py --out $LEAN_DATA_DIR/jsonl --val-size 500 \
+    --minif2f /minif2f/test.jsonl --decontaminate
+uv run python scripts/train_lean_tokenizer.py --corpus $LEAN_DATA_DIR/jsonl/train.jsonl \
+    --vocab 16384 --out $LEAN_DATA_DIR/tokenizer/tokenizer.json
+uv run python scripts/build_lean_jsonl.py --source-jsonl $LEAN_DATA_DIR/jsonl/train.jsonl \
+    --tokenizer $LEAN_DATA_DIR/tokenizer/tokenizer.json --max-tokens 500 \
+    --out $LEAN_DATA_DIR/jsonl_tf --val-size 500
+uv run python scripts/prepare_sft_data.py --train $LEAN_DATA_DIR/jsonl_tf/train.jsonl \
+    --tokenizer $LEAN_DATA_DIR/tokenizer/tokenizer.json --output $LEAN_DATA_DIR/sft \
+    --epochs 6 --context-size 513          # --epochs MUST equal training epochs
+uv run python scripts/prepare_sft_data.py --train $LEAN_DATA_DIR/jsonl_tf/val.jsonl \
+    --tokenizer $LEAN_DATA_DIR/tokenizer/tokenizer.json --output $LEAN_DATA_DIR/val \
+    --epochs 1 --context-size 513          # val set for scripts/eval_val_loss.py
+```
+
+### 3. Train from scratch (HRM + size-matched control) — SLURM
+
+```bash
+sbatch scripts/train.sbatch              # array 0-1: task 0 = HRM, task 1 = transformer control
+# override: EPOCHS=8 GBS=8192 sbatch scripts/train.sbatch
+```
+Each task runs `uv run torchrun --nproc_per_node=1 pretrain.py arch/net@arch={hrm,transformer}
+arch/size@arch=S ...` on one A100 (24h). `global_batch_size` is in **tokens** (no grad
+accumulation); `uv run python pretrain.py --cfg job ...` prints the composed config
+without training. If the `@torch.compile` step misbehaves on a node, set
+`TORCHDYNAMO_DISABLE=1` (eager). For a manual canary, wrap the same `torchrun` command
+with `scripts/submit.sh` or run it directly under `uv run` and kill after ~50 steps.
+
+### 4. Evaluate — SLURM
+
+```bash
+ARCH=hrm         sbatch scripts/eval.sbatch    # val loss + valid-tactic-rate + greedy/beam/best-first/MCTS
+ARCH=transformer sbatch scripts/eval.sbatch    # -> results/results_{hrm,transformer}.json
+```
+
+---
+
 ## Launch the Pretraining 🚀
 
 ### Required Resources

@@ -1,0 +1,19 @@
+# Small from-scratch size for the Lean feasibility study (~60M params @ 16k vocab).
+# Based on B.yaml, shrunk to the study's knobs (hidden 512, 8 layers). With HRM's
+# half_layers=True this is 4 H-layers + 4 L-layers.
+
+# Backbone config
+n_layers: 8
+
+hidden_size: 512
+num_heads: 8   # head size 64
+
+expansion: 4
+
+norm_type: pre
+norm_eps: 1e-6
+
+rope_theta: 10000.0
+pos_emb_type: rope
+
+init_type: lecun_normal

@@ -1,5 +1,6 @@
 from typing import Tuple, Optional, Sequence, Any, NamedTuple, Literal
 import math
+import os
 
 import torch
 from torch import Tensor, nn
@@ -8,7 +9,15 @@ from einops import rearrange
 
 from models.common import trunc_normal_init_, unwrap_tensor
 from models.flash_attention_prefixlm_v2 import flash_attn_varlen_prefixlm
-from flash_attn_interface import flash_attn_with_kvcache
+from models.attention_backends import sdpa_varlen_prefixlm, sdpa_with_kvcache
+
+# Attention backend switch. FlashAttention-3 (default) is Hopper-only; set
+# HRM_ATTN=sdpa to use the portable SDPA backend (Ampere/A100 + CPU smoke tests).
+_ATTN_BACKEND = os.environ.get("HRM_ATTN", "fa3").lower()
+if _ATTN_BACKEND == "fa3":
+    from flash_attn_interface import flash_attn_with_kvcache
+else:
+    flash_attn_with_kvcache = None
 
 
 Carry = dict[str, Any]
@@ -141,14 +150,23 @@ class Attention(nn.Module):
 
         is_causal = self.attn_type == "causal"
         if cache is None:
-            # flash attn (training)
-            attn_output = flash_attn_varlen_prefixlm(query, key, value, is_causal, **{name: unwrap_tensor(tensor) for name, tensor in seq_info.items()})
+            # varlen packed attention (training)
+            attn_kwargs = {name: unwrap_tensor(tensor) for name, tensor in seq_info.items()}
+            if _ATTN_BACKEND == "fa3":
+                attn_output = flash_attn_varlen_prefixlm(query, key, value, is_causal, **attn_kwargs)
+            else:
+                attn_output = sdpa_varlen_prefixlm(query, key, value, is_causal, **attn_kwargs)
         else:
             # Regardless of auto / non-autoregressive, apply attention based on current concatenated with cache.
-            attn_output = flash_attn_with_kvcache(q=query, k=key, v=value,
-                                                  k_cache=cache.keys, v_cache=cache.values, cache_seqlens=cache_lengths,
-                                                  num_splits=1,  # Must set to support torch.compile tracing.
-                                                  causal=is_causal)  # causal can always be False for PrefixLM. during AR generation seqlen is 1, so causal masking won't matter.
+            if _ATTN_BACKEND == "fa3":
+                attn_output = flash_attn_with_kvcache(q=query, k=key, v=value,
+                                                      k_cache=cache.keys, v_cache=cache.values, cache_seqlens=cache_lengths,
+                                                      num_splits=1,  # Must set to support torch.compile tracing.
+                                                      causal=is_causal)  # causal can always be False for PrefixLM. during AR generation seqlen is 1, so causal masking won't matter.
+            else:
+                attn_output = sdpa_with_kvcache(query, key, value,
+                                                k_cache=cache.keys, v_cache=cache.values, cache_seqlens=cache_lengths,
+                                                causal=is_causal)
 
         # attn_output: [..., seq_len, num_heads, head_dim]
         attn_output = rearrange(torch.sigmoid(gate) * attn_output, "... h hd -> ... (h hd)")  # type: ignore

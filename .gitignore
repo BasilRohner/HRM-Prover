@@ -6,6 +6,18 @@
 /data/
 # checkpoints
 /checkpoints/
+# Lean project + mathlib cache, miniF2F holdout (eval artifacts)
+/lean/
+/minif2f/
+# uv / SLURM (let each machine resolve a compatible torch/CUDA -> ignore the lock)
+uv.lock
+/outputs/
+/results/
+.elan/
+# local machine-specific env (copy .example.env -> .env)
+.env
+.env.*
+!.example.env
 # old
 /old/
 /experimental/
