@@ -29,4 +29,5 @@ sbatch \
     --account=disco-all \
     --partition=disco.all.scratch \
     --nodelist=tikgpu[06-09] \
-    --wrap "set -a; [ -f .env ] && source .env; set +a; export PYTHONPATH=\"$PROJECT_DIR:\${PYTHONPATH:-}\"; export HRM_ATTN=\${HRM_ATTN:-sdpa}; uv run $*"
+    --export=NONE \
+    --wrap "cd \"$PROJECT_DIR\"; export PATH=/usr/local/bin:/usr/bin:/bin:\${PATH:-}; export PATH=\$HOME/.local/bin:\$HOME/.cargo/bin:\$HOME/.elan/bin:\$PATH; set -a; [ -f .env ] && source .env; set +a; export PYTHONPATH=\"$PROJECT_DIR\"; export HRM_ATTN=\${HRM_ATTN:-sdpa}; export TMPDIR=\${TMPDIR:-\${SCRATCH:-/tmp}}; command -v uv >/dev/null || { echo 'ERROR: uv not on PATH'; exit 1; }; uv run $*"

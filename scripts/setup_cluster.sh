@@ -11,6 +11,7 @@
 # Idempotent. Run from the repo root on a LOGIN node.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"; cd "$ROOT"
+mkdir -p outputs/_jobs results checkpoints    # SLURM --output dirs must exist before sbatch
 set -a; [ -f .env ] && source .env; set +a
 LEAN_VERSION="${LEAN_VERSION:-v4.9.0}"   # MUST match the miniF2F repo toolchain
 

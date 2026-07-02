@@ -28,6 +28,9 @@ def main():
     ap.add_argument("--ckpt-epoch", type=int, default=None)
     ap.add_argument("--no-ema", action="store_true")
     ap.add_argument("--batch-max-length", type=int, default=16384)
+    ap.add_argument("--wandb", action="store_true", help="Log val metrics to W&B (project=$WANDB_PROJECT, group=$WANDB_RUN_GROUP).")
+    ap.add_argument("--arch", default="hrm", help="Run label for W&B (hrm|transformer).")
+    ap.add_argument("--step", type=int, default=None, help="W&B step (e.g. training epoch) for a val-loss curve.")
     args = ap.parse_args()
 
     os.environ.setdefault("MASTER_ADDR", "127.0.0.1")
@@ -60,9 +63,24 @@ def main():
             exact_total += metrics["exact_accuracy"][1].item()
 
     mean_loss = tot_loss / max(1, tot_tokens)
-    print(f"val_loss={mean_loss:.4f}  token_acc={tot_correct/max(1,tot_tokens):.4f}  "
-          f"exact_acc={exact_correct/max(1,exact_total):.4f}  "
+    token_acc = tot_correct / max(1, tot_tokens)
+    exact_acc = exact_correct / max(1, exact_total)
+    print(f"val_loss={mean_loss:.4f}  token_acc={token_acc:.4f}  exact_acc={exact_acc:.4f}  "
           f"(tokens={int(tot_tokens)}, seqs={int(exact_total)})")
+
+    if args.wandb:
+        import os as _os
+        import wandb
+        wandb.init(
+            project=_os.environ.get("WANDB_PROJECT", "hrm-lean-prover"),
+            group=_os.environ.get("WANDB_RUN_GROUP") or None,
+            name=f"eval-{args.arch}-S-lean", job_type="eval",
+            settings=wandb.Settings(_disable_stats=True),
+        )
+        wandb.log({"val/loss": mean_loss, "val/token_acc": token_acc, "val/exact_acc": exact_acc},
+                  step=args.step if args.step is not None else 0)
+        wandb.finish()
+
     dist.destroy_process_group()
 
 

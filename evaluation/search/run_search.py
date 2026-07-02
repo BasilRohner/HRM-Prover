@@ -133,6 +133,8 @@ def main():
     ap.add_argument("--lean-version", default=None)
     ap.add_argument("--no-verify", action="store_true")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--wandb", action="store_true", help="Log the search comparison (solve-rate bars) to W&B.")
+    ap.add_argument("--arch", default="hrm", help="Run label for W&B (hrm|transformer).")
     args = ap.parse_args()
 
     if args.selfcheck:
@@ -156,6 +158,25 @@ def main():
     if args.out:
         Path(args.out).write_text(json.dumps({"table": table, "per_method": per}, indent=2))
         print(f"\nwrote {args.out}")
+
+    if args.wandb:
+        import os as _os
+        import wandb
+        wandb.init(
+            project=_os.environ.get("WANDB_PROJECT", "hrm-lean-prover"),
+            group=_os.environ.get("WANDB_RUN_GROUP") or None,
+            name=f"search-{args.arch}-S-lean", job_type="search",
+            settings=wandb.Settings(_disable_stats=True),
+        )
+        for m, r in table.items():
+            wandb.log({f"search/{m}/{k}": v for k, v in r.items() if isinstance(v, (int, float))})
+        wt = wandb.Table(columns=["method", "solve_rate", "avg_proof_len", "avg_model_calls", "avg_tactic_apps"])
+        for m, r in table.items():
+            wt.add_data(m, r["solve_rate"], r["avg_proof_len"], r["avg_model_calls"], r["avg_tactic_apps"])
+        wandb.log({"search/comparison": wt,
+                   "search/solve_rate_by_method": wandb.plot.bar(wt, "method", "solve_rate",
+                                                                 title="Solve rate: greedy vs beam vs best-first vs MCTS")})
+        wandb.finish()
 
 
 if __name__ == "__main__":
